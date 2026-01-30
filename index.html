@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MDT Store | Gestão Total</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        :root { --primary: #8b5cf6; --primary-hover: #7c3aed; --bg: #0f172a; --card-bg: #1e1b4b; --text: #f8fafc; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); margin: 0; }
+        
+        header { background: #2e1065; padding: 1rem; display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid var(--primary); position: sticky; top: 0; z-index: 100; }
+        .container { max-width: 1000px; margin: 1.5rem auto; padding: 0 1rem; }
+        
+        /* Tabs */
+        .nav-tabs { display: flex; gap: 10px; margin-bottom: 20px; }
+        .nav-tabs button { background: #1e1b4b; border: 1px solid var(--primary); width: auto; font-size: 14px; }
+        .nav-tabs button.active { background: var(--primary); }
+
+        /* Grid & Cards */
+        .grid-vendas { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+        .item-card { background: #1e1b4b; padding: 10px; border-radius: 8px; border: 1px solid #4338ca; text-align: center; }
+        .item-card input { text-align: center; margin-top: 5px; }
+
+        .pedido-card { background: #1e1b4b; padding: 1rem; border-radius: 10px; margin-bottom: 10px; border-left: 5px solid #6366f1; }
+        
+        /* Status Colors */
+        .status-pendente { color: #fbbf24; }
+        .status-preparando { color: #3b82f6; }
+        .status-pronto { color: #22c55e; font-weight: bold; animation: pulse 2s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+
+        input, select { width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #4338ca; background: #0f172a; color: white; box-sizing: border-box; }
+        button { padding: 12px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; background: var(--primary); color: white; }
+        .btn-danger { background: #ef4444; }
+        .btn-status { padding: 5px 10px; font-size: 11px; margin-right: 5px; margin-top: 10px; }
+
+        .auth-container { display: flex; justify-content: center; align-items: center; height: 100vh; }
+        .auth-card { background: var(--card-bg); padding: 2rem; border-radius: 12px; width: 320px; border: 1px solid var(--primary); }
+    </style>
+</head>
+<body>
+
+<audio id="somNotificacao" src="https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3"></audio>
+
+<div id="telaAuth" class="auth-container">
+    <div class="auth-card">
+        <h2 style="text-align:center">💜 MDT</h2>
+        <input id="user" placeholder="Usuário"><br><br>
+        <input id="pass" type="password" placeholder="Senha"><br><br>
+        <button onclick="login()" style="width:100%">Entrar</button>
+        <button onclick="cadastrar()" style="width:100%; background:transparent; border:1px solid var(--primary); margin-top:10px">Criar Conta</button>
+    </div>
+</div>
+
+<div id="telaSistema" style="display:none">
+    <header>
+        <span>MDT <strong>PRO</strong></span>
+        <button onclick="location.reload()" class="btn-danger" style="padding:5px 10px">Sair</button>
+    </header>
+
+    <div class="container">
+        <div class="nav-tabs">
+            <button id="tab1" onclick="mudarTab('venda')" class="active">🛒 Nova Venda</button>
+            <button id="tab2" onclick="mudarTab('historico')">📜 Meus Pedidos</button>
+            <button id="tab3" onclick="mudarTab('operador')" style="display:none">🛠 PAINEL OPERADOR</button>
+        </div>
+
+        <div id="viewVenda" class="tab-content">
+            <div style="background:#1e1b4b; padding:15px; border-radius:10px">
+                <select id="tabelaPreco">
+                    <option value="normal">Tabela Normal</option>
+                    <option value="parceiro">Tabela Parceiro (Desconto)</option>
+                </select>
+                <p style="color:var(--primary)">Selecione os itens abaixo:</p>
+                <div class="grid-vendas" id="listaItensInputs"></div>
+                <button onclick="enviarPedido()" style="width:100%; margin-top:20px; font-size:18px">Fazer Pedido</button>
+            </div>
+        </div>
+
+        <div id="viewHistorico" class="tab-content" style="display:none">
+            <h3>Acompanhamento de Pedidos</h3>
+            <div id="meusPedidosList"></div>
+        </div>
+
+        <div id="viewOperador" class="tab-content" style="display:none">
+            <div style="display:flex; justify-content:space-between; align-items:center">
+                <h3>Gerenciamento de Pedidos</h3>
+                <button onclick="limparBanco()" class="btn-danger" style="font-size:12px">Limpar Tudo</button>
+            </div>
+            <div id="adminPedidosList"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+const _supabase = window.supabase.createClient("https://gznoajgxxklgspeobgqj.supabase.co", "sb_publishable_WDaRdocyOlxyOPtb3LkWsA_l7_U0Nnc");
+
+const precos = {
+    normal: { fuzil:500000, sniper:200000, smg:130000, pistola:80000, c4:25000, dinamite:10000, c1:20000, c2:20000, c3:20000, c4card:50000, c5:60000, msniper:8000, mrifle:900, msmg:800 },
+    parceiro: { fuzil:400000, sniper:160000, smg:105000, pistola:64000, c4:20000, dinamite:6000, c1:15000, c2:15000, c3:15000, c4card:45000, c5:55000, msniper:7500, mrifle:850, msmg:750 }
+};
+
+let userLogado = null;
+let ultimoId = 0;
+
+// Gera os inputs automaticamente
+const itensNomes = { fuzil:"🔫 Fuzil", sniper:"🎯 Sniper", smg:"🔫 SMG", pistola:"🔫 Pistola", c4:"💣 C4", dinamite:"🧨 Dinamite", c1:"💳 N1", c2:"💳 N2", c3:"💳 N3", c4card:"💳 N4", c5:"💳 N5", msniper:"📦 Muni Sniper", mrifle:"📦 Muni Rifle", msmg:"📦 Muni SMG" };
+const grid = document.getElementById('listaItensInputs');
+for(let id in itensNomes) {
+    grid.innerHTML += `<div class="item-card"><span>${itensNomes[id]}</span><input type="number" id="${id}" placeholder="0" min="0"></div>`;
+}
+
+function mudarTab(tab) {
+    document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+    document.querySelectorAll('.nav-tabs button').forEach(b => b.classList.remove('active'));
+    if(tab === 'venda') { viewVenda.style.display = 'block'; tab1.classList.add('active'); }
+    if(tab === 'historico') { viewHistorico.style.display = 'block'; tab2.classList.add('active'); carregarMeusPedidos(); }
+    if(tab === 'operador') { viewOperador.style.display = 'block'; tab3.classList.add('active'); carregarPedidosAdmin(); }
+}
+
+async function login() {
+    const { data } = await _supabase.from('usuarios').select('*').eq('usuario', user.value).eq('senha', pass.value).single();
+    if(data) {
+        userLogado = data;
+        telaAuth.style.display = "none";
+        telaSistema.style.display = "block";
+        if(data.tipo === 'operador') { tab3.style.display = 'block'; setInterval(carregarPedidosAdmin, 5000); }
+        setInterval(carregarMeusPedidos, 5000);
+    } else alert("Erro no login");
+}
+
+async function cadastrar() {
+    const { error } = await _supabase.from('usuarios').insert([{ usuario: user.value, senha: pass.value, tipo: 'cliente' }]);
+    alert(error ? "Erro: Usuário já existe" : "Cadastrado! Clique em entrar.");
+}
+
+async function enviarPedido() {
+    let tipo = tabelaPreco.value;
+    let total = 0, resumo = [];
+    for(let id in precos[tipo]) {
+        let qtd = Number(document.getElementById(id).value) || 0;
+        if(qtd > 0) { total += qtd * precos[tipo][id]; resumo.push(`${id.toUpperCase()} (x${qtd})`); }
+    }
+    if(total === 0) return alert("Selecione itens");
+    await _supabase.from('pedidos').insert([{ cliente: userLogado.usuario, itens: resumo.join(", "), total: total, status: 'Pendente', data: new Date().toLocaleString() }]);
+    alert("Pedido enviado!");
+    document.querySelectorAll('input[type="number"]').forEach(i => i.value = "");
+}
+
+async function carregarMeusPedidos() {
+    const { data } = await _supabase.from('pedidos').select('*').eq('cliente', userLogado.usuario).order('id', {ascending: false});
+    meusPedidosList.innerHTML = data.map(p => `
+        <div class="pedido-card">
+            <div style="display:flex; justify-content:space-between">
+                <span>Data: ${p.data}</span>
+                <span class="status-${p.status.toLowerCase()}">${p.status.toUpperCase()}</span>
+            </div>
+            <p>${p.itens}</p>
+            <strong>Total: R$ ${p.total.toLocaleString()}</strong>
+        </div>
+    `).join('');
+}
+
+async function carregarPedidosAdmin() {
+    const { data } = await _supabase.from('pedidos').select('*').order('id', {ascending: false});
+    if(data.length > 0 && data[0].id > ultimoId) { if(ultimoId !== 0) somNotificacao.play(); ultimoId = data[0].id; }
+    adminPedidosList.innerHTML = data.map(p => `
+        <div class="pedido-card">
+            <strong>👤 ${p.cliente}</strong> - <span class="status-${p.status.toLowerCase()}">${p.status}</span><br>
+            <small>${p.itens}</small><br>
+            <strong>R$ ${p.total.toLocaleString()}</strong><br>
+            <button class="btn-status" onclick="mudarStatus(${p.id}, 'Pendente')">Pendente</button>
+            <button class="btn-status" onclick="mudarStatus(${p.id}, 'Preparando')" style="background:#3b82f6">Preparando</button>
+            <button class="btn-status" onclick="mudarStatus(${p.id}, 'Pronto')" style="background:#22c55e">Pronto</button>
+        </div>
+    `).join('');
+}
+
+async function mudarStatus(id, novoStatus) {
+    await _supabase.from('pedidos').update({ status: novoStatus }).eq('id', id);
+    carregarPedidosAdmin();
+}
+
+async function limparBanco() {
+    if(confirm("Deseja apagar TODOS os pedidos do banco de dados?")) {
+        await _supabase.from('pedidos').delete().neq('id', 0);
+        carregarPedidosAdmin();
+    }
+}
+</script>
+</body>
+</html>
